@@ -82,7 +82,7 @@ void loop() {
                 Serial.printf("E%d 0 q%+d\n", i + 1, (int)(q - prev_quarters[i]));
                 prev_quarters[i] = q; t_move[i] = 0;
             }
-        }
+        } else t_move[i] = 0;   // it went back to where it was
     }
     for (int j = 0; j < 7; j++) {
         bool d = sw[j].down;
