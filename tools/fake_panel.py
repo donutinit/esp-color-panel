@@ -97,7 +97,7 @@ KEY_TO_BIT.update({";": 21, "/": 50})            # the same physical keys on a U
 # Short labels for the screen
 SHORT = ["Y LIFT", "Y GAMMA", "Y GAIN", "CONTRAST", "PIVOT", "MID DET", "C.BOOST", "SHADOWS",
          "HIGHLIGHT", "SAT", "HUE", "LUM MIX", "⊙ TEMP", "⊙ TINT", "⊙ EXP"]
-LABEL = dict(PANEL_KEYS)
+LABEL = {**dict(enumerate(KNOBS)), **PANEL_KEYS}
 LABEL.update({49: "◀ PLAY", 50: "▶ PLAY", 51: "■ STOP"})
 
 SHIFT_UP, SHIFT_DOWN = 24, 25
@@ -163,7 +163,7 @@ pending = [0] * 15                   # units still to send, per control (0-11 kn
 button_queue = deque()               # (bitmap, seconds it lasts before the next one) still to send
 state = {"last_set": None, "session": False, "blocked": False, "sent": [0] * 15,
          "slot": 9, "step": 2, "ring_step": 2, "disconnected": False, "held": 0, "previous": {},
-         "leds": 0, "indicators": 0, "flash": {}, "map": True, "path": "", "c3": ""}
+         "leds": 0, "indicators": 0, "flash": {}, "map": True, "path": "", "c3": "", "dropped": False}
 log_lines = deque(maxlen=500)        # (line, kind) for the UI's log area
 _out = threading.Lock()
 _interactive = False
@@ -402,6 +402,7 @@ def sender_thread(dev):
                     pending[:] = [0] * len(pending)   # don't pile up turns only to release them all at once later
                     button_queue.clear()
                     state["held"] = 0
+                    state["dropped"] = True
                 if not state["blocked"]:
                     state["blocked"] = True
                     log("Nobody is reading the panel: Resolve (or another program) hasn't opened its hidraw. Dropping what's pending.", "warn")
@@ -411,6 +412,7 @@ def sender_thread(dev):
                 pending[:] = [0] * len(pending)
                 button_queue.clear()
                 state["held"] = 0
+                state["dropped"] = True
             log(f"Couldn't send the report ({e.strerror}). Is the gadget connected?", "warn")
             time.sleep(0.5)
             continue
@@ -429,7 +431,7 @@ def sender_thread(dev):
 
 def units(ctrl, steps):
     """steps × 360 on the knobs; on the rings, the same rounded to multiples of 4096."""
-    if ctrl in RINGS:
+    if ctrl in RINGS and steps:
         return round(steps * UNIT / RING_UNIT) * RING_UNIT or (RING_UNIT if steps > 0 else -RING_UNIT)
     return steps * UNIT
 
@@ -491,11 +493,12 @@ def press(slot):
 
 
 def wait_idle(timeout=3.0):
+    """True if everything was sent; False if it timed out or sender_thread dropped something."""
     t = time.monotonic() + timeout
     while time.monotonic() < t:
         with lock:
             if not any(pending) and not button_queue:
-                return True
+                return not state["dropped"]
         time.sleep(0.02)
     return False
 
@@ -805,7 +808,8 @@ def main():
             if a.one_per_report:
                 for _ in range(abs(steps)):
                     turn(slot, 1 if steps > 0 else -1)
-                    wait_idle()
+                    if not wait_idle():
+                        break
             else:
                 turn(slot, steps)
             ok = wait_idle()
