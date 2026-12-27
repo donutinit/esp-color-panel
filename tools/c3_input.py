@@ -205,11 +205,15 @@ def click_hdr(mouse, log):
 # ---------------------------------------------------------------- serial port
 def open_port(port):
     fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
-    a = termios.tcgetattr(fd)
-    a[0] = a[1] = a[3] = 0                                  # raw: no echo or translations
-    a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
-    a[4] = a[5] = termios.B115200
-    termios.tcsetattr(fd, termios.TCSANOW, a)
+    try:
+        a = termios.tcgetattr(fd)
+        a[0] = a[1] = a[3] = 0                              # raw: no echo or translations
+        a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+        a[4] = a[5] = termios.B115200
+        termios.tcsetattr(fd, termios.TCSANOW, a)
+    except termios.error as e:                              # not an OSError: not a serial port, or just unplugged
+        os.close(fd)
+        raise OSError(*e.args) from None
     return fd
 
 
@@ -288,6 +292,8 @@ def run(port, panel):
         warned = False
         log(f"C3 connected on {dev['path']}", "ok")
         show(True)
+        b1.update(since=None, pending=None, double=False)    # a release lost while unplugged isn't a hold
+        b4.update(pending=None, double=False)
         buf = b""
         try:
             while not panel.stop.is_set():
@@ -296,7 +302,10 @@ def run(port, panel):
                 if (b1["since"] is not None and not b1["calibrated"] and not b1["double"]
                         and now - b1["since"] >= HOLD_CALIBRATE):
                     b1["calibrated"] = True
-                    calibrate(log)
+                    try:
+                        calibrate(log)
+                    except (ValueError, OSError) as e:       # no Hyprland or no Quartz: the C3 is still there
+                        log(f"C3: couldn't save the HDR position: {e}", "warn")
                 if b1["pending"] is not None and now >= b1["pending"]:   # the second tap didn't come
                     b1["pending"] = None
                     panel.combo([SHIFT_UP], OFFSET, 0.3)                 # 0.3 s hold
@@ -319,6 +328,6 @@ def run(port, panel):
         except OSError:
             log("C3 disconnected; waiting for it to come back…", "warn")
             show(False)
-            time.sleep(1)
         finally:
-            os.close(fd)
+            os.close(fd)                                     # before waiting: while open, Linux keeps ttyACM0 taken
+        time.sleep(1)
