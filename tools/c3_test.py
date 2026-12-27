@@ -71,7 +71,11 @@ def main():
                 buf += d
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
-                    show(line.decode(errors="replace").strip())
+                    line = line.decode(errors="replace").strip()
+                    try:
+                        show(line)
+                    except ValueError:                       # cut short: the C3 drops text while nobody reads
+                        print(f"          incomplete line: {line}")
         except OSError:
             print("  disconnected; waiting for it to come back…")
             os.close(fd)
